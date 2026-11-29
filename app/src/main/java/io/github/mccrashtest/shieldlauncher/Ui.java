@@ -16,8 +16,8 @@ import android.widget.TextView;
 /** Colours, sizes and small view helpers shared by every screen. */
 final class Ui {
     static final int BG = 0xFF0B0D10;
-    static final int PANEL = 0xFF14181D;
-    static final int CARD = 0xFF161A20;
+    static final int PANEL = 0xD914181D;
+    static final int CARD = 0xE6161A20;
     static final int LINE = 0xFF2A313A;
     static final int TEXT = 0xFFEEF1F4;
     static final int MUTED = 0xFFA9B3BF;

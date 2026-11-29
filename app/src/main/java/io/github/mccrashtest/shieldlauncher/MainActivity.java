@@ -1,9 +1,11 @@
 package io.github.mccrashtest.shieldlauncher;
 
+import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
+import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
@@ -16,10 +18,15 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.inputmethod.EditorInfo;
+import android.webkit.CookieManager;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -28,27 +35,37 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 
 /** The home screen: a category sidebar on the left and the selected section on the right. */
 public class MainActivity extends Activity {
 
     private static final String[] SECTIONS =
-            {"Home", "Smart home", "Movies & shows", "Music", "Games", "Settings"};
-    private static final int HOME = 0, SMART = 1, MOVIES = 2, MUSIC = 3, GAMES = 4, SETTINGS = 5;
-    private static final long HA_REFRESH_MS = 10_000;
+            {"Home", "3D House", "HA Dashboard", "Movies & shows", "Music", "Games", "Settings"};
+    private static final int HOME = 0, DASH_3D = 1, DASH_HA = 2, MOVIES = 3, MUSIC = 4, GAMES = 5, SETTINGS = 6;
+
+    private static final String[] DASH_KEYS = {"dash_3d", "dash_ha"};
+    private static final String[] DASH_DEFAULTS = {
+            "http://192.168.178.134:8123/3d-house/0",
+            "http://192.168.178.134:8123/dashboard-huis",
+    };
+
+    private static final String[] ROTATE_LABELS = {"Off", "5 min", "15 min", "1 hour"};
+    private static final int[] ROTATE_MINUTES = {0, 5, 15, 60};
+    private static final String[] TINT_LABELS = {"Light", "Medium", "Dark"};
+    private static final float[] TINT_ALPHA = {0.30f, 0.50f, 0.70f};
+
     private static final int MATCH = ViewGroup.LayoutParams.MATCH_PARENT;
     private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private final HomeAssistant ha = new HomeAssistant();
+    private final Wallpapers wallpapers = new Wallpapers();
     private Apps apps;
     private SharedPreferences prefs;
 
     private TextView[] nav;
     private TextView heading;
+    private TextView headingHint;
     private FrameLayout content;
     private int current = HOME;
     private View firstTile;
@@ -58,13 +75,20 @@ public class MainActivity extends Activity {
     private TextView heroHint;
     private Apps.App heroApp;
 
-    private LinearLayout sceneRow;
-    private GridLayout deviceGrid;
-    private TextView haStatus;
-    private final Map<String, View> haViews = new HashMap<>();
-    private final Map<String, HomeAssistant.Entity> haLatest = new HashMap<>();
-    private List<String> haShown = new ArrayList<>();
-    private final Runnable haRefresh = this::refreshSmartHome;
+    private final WebView[] dashViews = new WebView[2];
+    private final boolean[] dashFailed = new boolean[2];
+
+    private ImageView wall;
+    private View tint;
+    private List<String> wallPool = new ArrayList<>();
+    private int wallIndex;
+    private final Runnable rotateWall = () -> {
+        if (wallPool.size() > 1) {
+            wallIndex = (wallIndex + 1) % wallPool.size();
+            showWallpaper();
+        }
+        scheduleRotate();
+    };
 
     @Override
     protected void onCreate(Bundle state) {
@@ -72,21 +96,25 @@ public class MainActivity extends Activity {
         getWindow().getDecorView().setBackgroundColor(Ui.BG);
         prefs = getSharedPreferences("settings", MODE_PRIVATE);
         apps = new Apps(getPackageManager(), getPackageName());
-        configureHa();
         setContentView(buildRoot());
+        applyWallpaperSettings();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
+        for (WebView w : dashViews) if (w != null) w.onResume();
         apps.reload();
         showSection(current, true);
+        scheduleRotate();
     }
 
     @Override
     protected void onPause() {
         super.onPause();
-        handler.removeCallbacks(haRefresh);
+        for (WebView w : dashViews) if (w != null) w.onPause();
+        handler.removeCallbacks(rotateWall);
+        CookieManager.getInstance().flush();
     }
 
     @Override
@@ -97,6 +125,13 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        int d = dashIndex(current);
+        if (d >= 0 && dashViews[d] != null && dashViews[d].hasFocus()) {
+            // Back first closes pop-ups on the dashboard, then returns to the menu.
+            if (dashViews[d].canGoBack()) dashViews[d].goBack();
+            else nav[current].requestFocus();
+            return;
+        }
         if (current != HOME) showSection(HOME, true);
         // On Home, Back does nothing: this is the home screen.
     }
@@ -105,12 +140,25 @@ public class MainActivity extends Activity {
         return Ui.dp(this, v);
     }
 
+    private static int dashIndex(int section) {
+        return section == DASH_3D ? 0 : section == DASH_HA ? 1 : -1;
+    }
+
     // ---------------------------------------------------------------- layout
 
     private View buildRoot() {
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(Ui.BG);
+
+        wall = new ImageView(this);
+        wall.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        frame.addView(wall, new FrameLayout.LayoutParams(MATCH, MATCH));
+        tint = new View(this);
+        tint.setBackgroundColor(Color.BLACK);
+        frame.addView(tint, new FrameLayout.LayoutParams(MATCH, MATCH));
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.HORIZONTAL);
-        root.setBackgroundColor(Ui.BG);
         Ui.noClip(root);
 
         LinearLayout side = new LinearLayout(this);
@@ -152,7 +200,10 @@ public class MainActivity extends Activity {
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
         heading = Ui.text(this, "", 27, Ui.TEXT, true);
-        header.addView(heading, new LinearLayout.LayoutParams(0, WRAP, 1f));
+        header.addView(heading, new LinearLayout.LayoutParams(WRAP, WRAP));
+        headingHint = Ui.text(this, "Back returns to the menu", 12, Ui.SUBTLE, false);
+        headingHint.setPadding(dp(18), 0, 0, 0);
+        header.addView(headingHint, new LinearLayout.LayoutParams(0, WRAP, 1f));
         TextClock clock = new TextClock(this);
         clock.setFormat24Hour("HH:mm");
         clock.setFormat12Hour("HH:mm");
@@ -168,7 +219,9 @@ public class MainActivity extends Activity {
         clp.topMargin = dp(14);
         main.addView(content, clp);
         root.addView(main, new LinearLayout.LayoutParams(0, MATCH, 1f));
-        return root;
+
+        frame.addView(root, new FrameLayout.LayoutParams(MATCH, MATCH));
+        return frame;
     }
 
     private void styleNav() {
@@ -188,15 +241,16 @@ public class MainActivity extends Activity {
     }
 
     private void showSection(int section, boolean focusInside) {
-        handler.removeCallbacks(haRefresh);
         current = section;
         heading.setText(SECTIONS[section]);
+        headingHint.setVisibility(dashIndex(section) >= 0 ? View.VISIBLE : View.GONE);
         styleNav();
         content.removeAllViews();
         firstTile = null;
         View v;
         switch (section) {
-            case SMART: v = buildSmartHome(); break;
+            case DASH_3D: v = dashboard(0); break;
+            case DASH_HA: v = dashboard(1); break;
             case MOVIES: v = appsGrid(apps.section(ApplicationInfo.CATEGORY_VIDEO, false), ""); break;
             case MUSIC: v = appsGrid(apps.section(ApplicationInfo.CATEGORY_AUDIO, true), ""); break;
             case GAMES: v = appsGrid(apps.byCategory(ApplicationInfo.CATEGORY_GAME), "No games installed yet."); break;
@@ -369,157 +423,109 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ---------------------------------------------------------------- smart home
+    // ---------------------------------------------------------------- Home Assistant dashboards
 
-    private void configureHa() {
-        ha.configure(prefs.getString("ha_url", ""), prefs.getString("ha_token", ""),
-                prefs.getString("ha_entities", ""));
+    private String dashUrl(int d) {
+        String u = prefs.getString(DASH_KEYS[d], DASH_DEFAULTS[d]);
+        return u.isEmpty() ? DASH_DEFAULTS[d] : u;
     }
 
-    private View buildSmartHome() {
-        LinearLayout col = column();
-        haViews.clear();
-        haShown = new ArrayList<>();
-
-        if (!ha.configured()) {
-            TextView msg = Ui.text(this, "Connect Home Assistant to control your lights and scenes from here.",
-                    17, Ui.TEXT, false);
-            col.addView(msg);
-            TextView go = pill("Open Settings");
-            go.setOnClickListener(v -> showSection(SETTINGS, true));
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, dp(42));
-            lp.topMargin = dp(18);
-            col.addView(go, lp);
-            deviceGrid = null;
-            return scroll(col);
-        }
-
-        HorizontalScrollView hs = new HorizontalScrollView(this);
-        hs.setHorizontalScrollBarEnabled(false);
-        Ui.noClip(hs);
-        sceneRow = new LinearLayout(this);
-        sceneRow.setOrientation(LinearLayout.HORIZONTAL);
-        sceneRow.setPadding(dp(7), dp(4), dp(7), dp(4));
-        Ui.noClip(sceneRow);
-        hs.addView(sceneRow);
-        col.addView(hs, new LinearLayout.LayoutParams(MATCH, WRAP));
-
-        deviceGrid = Ui.grid(this, 3);
-        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(MATCH, WRAP);
-        glp.topMargin = dp(8);
-        col.addView(deviceGrid, glp);
-
-        haStatus = Ui.text(this, "Loading from Home Assistant…", 12, Ui.MUTED, false);
-        haStatus.setPadding(dp(7), dp(10), dp(7), 0);
-        col.addView(haStatus);
-
-        refreshSmartHome();
-        return scroll(col);
-    }
-
-    private void refreshSmartHome() {
-        handler.removeCallbacks(haRefresh);
-        if (current != SMART || deviceGrid == null || !ha.configured()) return;
-        ha.load((list, err) -> {
-            if (current != SMART || deviceGrid == null) return;
-            if (err != null) {
-                haStatus.setText("Can't reach Home Assistant: " + err);
-            } else {
-                renderSmartHome(list);
-                haStatus.setText(list.isEmpty()
-                        ? "No scenes or devices found. Check the entity list in Settings."
-                        : "Live from Home Assistant · updates every 10 seconds");
-            }
-            handler.removeCallbacks(haRefresh);
-            handler.postDelayed(haRefresh, HA_REFRESH_MS);
-        });
-    }
-
-    private void renderSmartHome(List<HomeAssistant.Entity> list) {
-        List<String> ids = new ArrayList<>();
-        for (HomeAssistant.Entity e : list) {
-            ids.add(e.id);
-            haLatest.put(e.id, e);
-        }
-        if (!ids.equals(haShown)) {
-            View focused = getCurrentFocus();
-            Object focusedId = focused != null ? focused.getTag() : null;
-            sceneRow.removeAllViews();
-            deviceGrid.removeAllViews();
-            haViews.clear();
-            for (HomeAssistant.Entity e : list) {
-                if (e.isScene()) {
-                    TextView b = pill(e.name);
-                    b.setTag(e.id);
-                    b.setOnClickListener(v -> activate(e.id));
-                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, dp(42));
-                    lp.rightMargin = dp(12);
-                    sceneRow.addView(b, lp);
-                    haViews.put(e.id, b);
-                } else {
-                    View tile = deviceTile(e);
-                    deviceGrid.addView(tile, Ui.cell(this, dp(90), 7));
-                    haViews.put(e.id, tile);
+    /** The dashboard's web page. It is kept between visits so it doesn't reload or log out. */
+    @SuppressLint("SetJavaScriptEnabled")
+    private View dashboard(int d) {
+        WebView w = dashViews[d];
+        if (w == null) {
+            w = new WebView(this);
+            WebSettings s = w.getSettings();
+            s.setJavaScriptEnabled(true);
+            s.setDomStorageEnabled(true);
+            s.setDatabaseEnabled(true);
+            s.setMediaPlaybackRequiresUserGesture(false);
+            s.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
+            CookieManager.getInstance().setAcceptCookie(true);
+            w.setBackgroundColor(Ui.BG);
+            w.setFocusable(true);
+            w.setWebViewClient(new WebViewClient() {
+                @Override
+                public void onReceivedError(WebView view, WebResourceRequest req, WebResourceError err) {
+                    if (!req.isForMainFrame()) return;
+                    dashFailed[d] = true;
+                    String html = "<html><body style=\"background:#0B0D10;color:#EEF1F4;font-family:sans-serif;"
+                            + "padding:40px\"><h2>Can't reach Home Assistant</h2><p>" + TextUtils.htmlEncode(dashUrl(d))
+                            + "</p><p style=\"color:#C3CBD5\">Check that Home Assistant is running, or change the "
+                            + "address in Settings. Open this section again to retry.</p></body></html>";
+                    view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
                 }
+            });
+            w.loadUrl(dashUrl(d));
+            dashViews[d] = w;
+        } else if (dashFailed[d]) {
+            dashFailed[d] = false;
+            w.loadUrl(dashUrl(d));
+        }
+        if (w.getParent() instanceof ViewGroup) ((ViewGroup) w.getParent()).removeView(w);
+
+        FrameLayout box = new FrameLayout(this);
+        box.setBackground(Ui.rounded(this, Ui.BG, 14, Ui.LINE));
+        box.setClipToOutline(true);
+        box.addView(w, new FrameLayout.LayoutParams(MATCH, MATCH));
+        return box;
+    }
+
+    private void resetDashboard(int d) {
+        WebView w = dashViews[d];
+        if (w == null) return;
+        if (w.getParent() instanceof ViewGroup) ((ViewGroup) w.getParent()).removeView(w);
+        w.destroy();
+        dashViews[d] = null;
+        dashFailed[d] = false;
+    }
+
+    // ---------------------------------------------------------------- wallpaper
+
+    private void applyWallpaperSettings() {
+        wallPool = Wallpapers.pool(prefs.getString("wp_builtin", "0"), prefs.getString("wp_urls", ""));
+        if (wallIndex >= wallPool.size()) wallIndex = 0;
+        tint.setAlpha(TINT_ALPHA[prefs.getInt("wp_tint", 1)]);
+        showWallpaper();
+        scheduleRotate();
+    }
+
+    private void scheduleRotate() {
+        handler.removeCallbacks(rotateWall);
+        int minutes = ROTATE_MINUTES[prefs.getInt("wp_rotate", 0)];
+        if (minutes > 0 && wallPool.size() > 1) handler.postDelayed(rotateWall, minutes * 60_000L);
+    }
+
+    private void showWallpaper() {
+        if (wallPool.isEmpty()) {
+            fadeWall(() -> { wall.setImageDrawable(null); wall.setBackgroundColor(Ui.BG); });
+            return;
+        }
+        String entry = wallPool.get(wallIndex);
+        if (entry.startsWith("builtin:")) {
+            int i = Integer.parseInt(entry.substring(8));
+            fadeWall(() -> { wall.setImageDrawable(null); wall.setBackground(Wallpapers.builtIn(i)); });
+            return;
+        }
+        int w = getResources().getDisplayMetrics().widthPixels;
+        int h = getResources().getDisplayMetrics().heightPixels;
+        wallpapers.load(entry, w, h, (bitmap, err) -> {
+            if (bitmap != null) {
+                fadeWall(() -> { wall.setBackgroundColor(Ui.BG); wall.setImageBitmap(bitmap); });
+            } else if (wallPool.size() == 1) {
+                // The only picture can't be loaded: fall back to a built-in wallpaper.
+                fadeWall(() -> { wall.setImageDrawable(null); wall.setBackground(Wallpapers.builtIn(0)); });
             }
-            haShown = ids;
-            if (focusedId != null && haViews.containsKey(focusedId)) haViews.get(focusedId).requestFocus();
-            else if (focused == null || !focused.isAttachedToWindow()) focusContent();
-        }
-        for (HomeAssistant.Entity e : list) {
-            if (!e.isScene()) updateDeviceTile(haViews.get(e.id), e);
-        }
-    }
-
-    private View deviceTile(HomeAssistant.Entity e) {
-        LinearLayout t = new LinearLayout(this);
-        t.setOrientation(LinearLayout.VERTICAL);
-        t.setPadding(dp(16), dp(14), dp(16), dp(14));
-        t.setForeground(Ui.focusRing(this, 12));
-        t.setFocusable(true);
-        t.setClickable(true);
-        t.setTag(e.id);
-        Ui.zoomOnFocus(t, 1.04f);
-        TextView name = Ui.text(this, e.name, 15, Ui.TEXT, true);
-        name.setMaxLines(2);
-        name.setEllipsize(TextUtils.TruncateAt.END);
-        t.addView(name, new LinearLayout.LayoutParams(MATCH, 0, 1f));
-        t.addView(Ui.text(this, "", 12, Ui.MUTED, true));
-        t.setOnClickListener(v -> activate(e.id));
-        updateDeviceTile(t, e);
-        return t;
-    }
-
-    private void updateDeviceTile(View v, HomeAssistant.Entity e) {
-        if (!(v instanceof LinearLayout)) return;
-        LinearLayout t = (LinearLayout) v;
-        boolean on = e.isOn();
-        t.setBackground(Ui.rounded(this, on ? Ui.TEXT : Ui.CARD, 12, on ? Ui.TEXT : Ui.LINE));
-        TextView name = (TextView) t.getChildAt(0);
-        TextView state = (TextView) t.getChildAt(1);
-        name.setText(e.name);
-        name.setTextColor(on ? Ui.BG : Ui.TEXT);
-        state.setText(e.stateLabel());
-        state.setTextColor(on ? 0xFF3A434E : Ui.MUTED);
-        t.setContentDescription(e.name + ", " + e.stateLabel());
-    }
-
-    private void activate(String id) {
-        HomeAssistant.Entity e = haLatest.get(id);
-        if (e == null) return;
-        if (e.isScene()) {
-            toast("Running " + e.name);
-        } else if (e.state.equals("on") || e.state.equals("off")) {
-            // Show the new state straight away; the next refresh confirms it.
-            HomeAssistant.Entity flipped = new HomeAssistant.Entity(e.id, e.name, e.state.equals("on") ? "off" : "on");
-            haLatest.put(id, flipped);
-            updateDeviceTile(haViews.get(id), flipped);
-        }
-        ha.activate(e, (r, err) -> {
-            if (err != null) toast("Home Assistant: " + err);
-            handler.removeCallbacks(haRefresh);
-            handler.postDelayed(haRefresh, 600);
         });
+    }
+
+    private void fadeWall(Runnable change) {
+        wall.animate().cancel();
+        wall.animate().alpha(0f).setDuration(250).withEndAction(() -> {
+            change.run();
+            wall.animate().alpha(1f).setDuration(500).start();
+        }).start();
     }
 
     // ---------------------------------------------------------------- settings
@@ -528,54 +534,81 @@ public class MainActivity extends Activity {
         LinearLayout col = column();
         col.setPadding(dp(7), dp(4), dp(7), dp(12));
 
-        col.addView(Ui.text(this, "Home Assistant", 18, Ui.TEXT, true));
-        TextView help = Ui.text(this,
-                "The access token is stored on this Shield only. Create one in Home Assistant under "
-                        + "Profile → Security → Long-lived access tokens.", 12, Ui.SUBTLE, false);
-        help.setPadding(0, dp(4), 0, dp(10));
-        col.addView(help);
-
-        EditText url = field("Address, for example http://homeassistant.local:8123",
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        url.setText(prefs.getString("ha_url", ""));
-        col.addView(url, fieldParams());
-
-        EditText token = field(tokenHint(),
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        col.addView(token, fieldParams());
-
-        EditText entities = field("Optional: entities to show, for example light.living_room, scene.movie_night",
-                InputType.TYPE_CLASS_TEXT);
-        entities.setText(prefs.getString("ha_entities", ""));
-        col.addView(entities, fieldParams());
-
-        TextView status = Ui.text(this, "", 13, Ui.SUBTLE, false);
-
-        LinearLayout buttons = new LinearLayout(this);
-        buttons.setOrientation(LinearLayout.HORIZONTAL);
-        buttons.setPadding(0, dp(6), 0, dp(6));
-        Ui.noClip(buttons);
-        TextView save = pill("Save and test");
-        save.setOnClickListener(v -> {
-            SharedPreferences.Editor ed = prefs.edit()
-                    .putString("ha_url", url.getText().toString().trim())
-                    .putString("ha_entities", entities.getText().toString().trim());
-            String t = token.getText().toString().trim();
-            if (!t.isEmpty()) ed.putString("ha_token", t);
-            ed.apply();
-            token.setText("");
-            token.setHint(tokenHint());
-            configureHa();
-            if (!ha.configured()) {
-                status.setText("Saved. Enter both the address and an access token to connect.");
-                return;
+        // Dashboards
+        col.addView(sectionTitle("Home Assistant dashboards", 0));
+        col.addView(label("3D House address"));
+        EditText dash3d = field("http://…", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        dash3d.setText(dashUrl(0));
+        col.addView(dash3d, fieldParams());
+        col.addView(label("HA Dashboard address"));
+        EditText dashHa = field("http://…", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        dashHa.setText(dashUrl(1));
+        col.addView(dashHa, fieldParams());
+        TextView dashStatus = Ui.text(this, "", 13, Ui.SUBTLE, false);
+        TextView saveDash = pill("Save addresses");
+        saveDash.setOnClickListener(v -> {
+            EditText[] fields = {dash3d, dashHa};
+            SharedPreferences.Editor ed = prefs.edit();
+            for (int d = 0; d < 2; d++) {
+                String u = fields[d].getText().toString().trim();
+                if (!u.equals(dashUrl(d))) resetDashboard(d);
+                ed.putString(DASH_KEYS[d], u);
             }
-            status.setText("Saved. Testing the connection…");
-            ha.load((list, err) -> status.setText(err == null
-                    ? "Connected. Found " + list.size() + " scenes and devices."
-                    : "Can't reach Home Assistant: " + err));
+            ed.apply();
+            dashStatus.setText("Saved. The dashboards load the new addresses next time you open them.");
         });
-        buttons.addView(save, new LinearLayout.LayoutParams(WRAP, dp(42)));
+        col.addView(saveDash, pillParams(0));
+        col.addView(dashStatus);
+
+        // Wallpaper
+        col.addView(sectionTitle("Wallpaper", 24));
+        col.addView(label("Built-in wallpapers (choose one or more)"));
+        LinearLayout builtRow = chipRow();
+        List<String> chosen = new ArrayList<>();
+        for (String s : prefs.getString("wp_builtin", "0").split(",")) if (!s.trim().isEmpty()) chosen.add(s.trim());
+        for (int i = 0; i < Wallpapers.BUILT_IN.length; i++) {
+            final String key = String.valueOf(i);
+            TextView chip = pill(Wallpapers.BUILT_IN[i]);
+            styleChip(chip, chosen.contains(key));
+            chip.setOnClickListener(v -> {
+                if (chosen.contains(key)) chosen.remove(key); else chosen.add(key);
+                styleChip(chip, chosen.contains(key));
+                prefs.edit().putString("wp_builtin", TextUtils.join(",", chosen)).apply();
+                applyWallpaperSettings();
+            });
+            builtRow.addView(chip, pillParams(10));
+        }
+        col.addView(builtRow);
+
+        col.addView(label("Your own pictures: web addresses, separated by commas"));
+        EditText urls = field("For example http://192.168.178.134:8123/local/wallpaper.jpg",
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        urls.setText(prefs.getString("wp_urls", ""));
+        col.addView(urls, fieldParams());
+        TextView wpStatus = Ui.text(this, "", 13, Ui.SUBTLE, false);
+        TextView saveUrls = pill("Save pictures");
+        saveUrls.setOnClickListener(v -> {
+            prefs.edit().putString("wp_urls", urls.getText().toString().trim()).apply();
+            applyWallpaperSettings();
+            List<String> pool = Wallpapers.pool("", prefs.getString("wp_urls", ""));
+            if (pool.isEmpty()) { wpStatus.setText("Saved."); return; }
+            wpStatus.setText("Saved. Checking the first picture…");
+            int w = getResources().getDisplayMetrics().widthPixels;
+            int h = getResources().getDisplayMetrics().heightPixels;
+            wallpapers.load(pool.get(0), w, h, (b, err) -> wpStatus.setText(err == null
+                    ? "Saved. " + pool.size() + (pool.size() == 1 ? " picture" : " pictures") + " added."
+                    : "Couldn't load " + pool.get(0) + ": " + err));
+        });
+        col.addView(saveUrls, pillParams(0));
+        col.addView(wpStatus);
+
+        col.addView(label("Change wallpaper every"));
+        col.addView(singleChoice(ROTATE_LABELS, "wp_rotate", 0));
+        col.addView(label("Darken the wallpaper"));
+        col.addView(singleChoice(TINT_LABELS, "wp_tint", 1));
+
+        // System
+        col.addView(sectionTitle("Shield", 24));
         TextView system = pill("Android TV settings");
         system.setOnClickListener(v -> {
             try {
@@ -584,15 +617,9 @@ public class MainActivity extends Activity {
                 toast("Couldn't open settings");
             }
         });
-        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(WRAP, dp(42));
-        slp.leftMargin = dp(12);
-        buttons.addView(system, slp);
-        col.addView(buttons);
-        col.addView(status);
+        col.addView(system, pillParams(0));
 
-        TextView allTitle = Ui.text(this, "All apps", 18, Ui.TEXT, true);
-        allTitle.setPadding(0, dp(24), 0, dp(6));
-        col.addView(allTitle);
+        col.addView(sectionTitle("All apps", 24));
         GridLayout grid = Ui.grid(this, 5);
         for (Apps.App a : apps.all()) grid.addView(appTile(a, false), Ui.cell(this, dp(70), 7));
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(MATCH, WRAP);
@@ -602,10 +629,48 @@ public class MainActivity extends Activity {
         return scroll(col);
     }
 
-    private String tokenHint() {
-        return prefs.getString("ha_token", "").isEmpty()
-                ? "Long-lived access token"
-                : "Access token saved. Type a new one only to replace it";
+    private TextView sectionTitle(String s, float topDp) {
+        TextView t = Ui.text(this, s, 18, Ui.TEXT, true);
+        t.setPadding(0, dp(topDp), 0, dp(4));
+        return t;
+    }
+
+    private TextView label(String s) {
+        TextView t = Ui.text(this, s, 12, Ui.SUBTLE, false);
+        t.setPadding(0, dp(8), 0, dp(6));
+        return t;
+    }
+
+    private LinearLayout chipRow() {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setPadding(0, dp(2), 0, dp(2));
+        Ui.noClip(row);
+        return row;
+    }
+
+    /** A row of chips where exactly one is selected; the choice is saved under {@code key}. */
+    private LinearLayout singleChoice(String[] labels, String key, int fallback) {
+        LinearLayout row = chipRow();
+        TextView[] chips = new TextView[labels.length];
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            chips[i] = pill(labels[i]);
+            chips[i].setOnClickListener(v -> {
+                prefs.edit().putInt(key, idx).apply();
+                for (int j = 0; j < chips.length; j++) styleChip(chips[j], j == idx);
+                applyWallpaperSettings();
+            });
+            row.addView(chips[i], pillParams(10));
+        }
+        int sel = prefs.getInt(key, fallback);
+        for (int j = 0; j < chips.length; j++) styleChip(chips[j], j == sel);
+        return row;
+    }
+
+    private void styleChip(TextView chip, boolean selected) {
+        chip.setBackground(Ui.rounded(this, selected ? Ui.TEXT : Ui.CARD, 21, selected ? Ui.TEXT : Ui.LINE));
+        chip.setTextColor(selected ? Ui.BG : Ui.TEXT);
     }
 
     private EditText field(String hint, int inputType) {
@@ -625,7 +690,15 @@ public class MainActivity extends Activity {
 
     private LinearLayout.LayoutParams fieldParams() {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(MATCH, dp(42));
-        lp.bottomMargin = dp(10);
+        lp.bottomMargin = dp(6);
+        return lp;
+    }
+
+    private LinearLayout.LayoutParams pillParams(float rightDp) {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP, dp(42));
+        lp.rightMargin = dp(rightDp);
+        lp.topMargin = dp(4);
+        lp.bottomMargin = dp(4);
         return lp;
     }
 

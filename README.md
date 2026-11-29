@@ -2,10 +2,11 @@
 
 A custom home screen for the NVIDIA Shield TV (Android TV 11), with:
 
-- a sidebar: Home, Smart home, Movies & shows, Music, Games, Settings
+- a sidebar: Home, 3D House, HA Dashboard, Movies & shows, Music, Games, Settings
 - your favourite apps as their own TV banners, in a fixed order:
   Apple TV, HBO Max, YouTube, Twitch, Ziggo, Spotify, Prime Video, Disney+, Netflix, VLC
-- a Smart home section that controls Home Assistant scenes and devices on your home network
+- two Home Assistant dashboards shown inside the launcher
+- wallpapers: built-in ones and your own pictures, optionally changing on a timer
 - no ads and no sponsored rows
 
 Every push to `main` builds a new APK with GitHub Actions and publishes it as a release.
@@ -32,13 +33,23 @@ Press Home and the Shield Launcher opens. To go back to the stock home screen:
 adb shell pm enable com.google.android.tvlauncher
 ```
 
-## Home Assistant
+## Home Assistant dashboards
 
-Open **Settings** in the launcher and enter your Home Assistant address (for example
-`http://homeassistant.local:8123`) and a long-lived access token
-(Home Assistant → Profile → Security → Long-lived access tokens).
-The token is stored on the Shield only, never in this repository.
+**3D House** and **HA Dashboard** open these pages inside the launcher:
 
-By default the Smart home section shows all scenes, scripts, lights, switches, fans, covers and
-input booleans. To choose exactly what appears, list entity IDs in the third field,
-for example `scene.movie_night, light.living_room`.
+- `http://192.168.178.134:8123/3d-house/0`
+- `http://192.168.178.134:8123/dashboard-huis`
+
+Log in once with your Home Assistant account; the login is remembered. Press **Back** to close a
+pop-up on the dashboard, or to return to the menu. The addresses can be changed in the launcher's
+Settings.
+
+## Wallpapers
+
+In the launcher's Settings:
+
+- pick one or more built-in wallpapers (Midnight, Forest, Dusk, Ember)
+- add your own pictures by web address, separated by commas. Pictures in Home Assistant's
+  `config/www` folder are served at `http://192.168.178.134:8123/local/<file name>`
+- choose how often the wallpaper changes (off, 5 min, 15 min, 1 hour)
+- choose how much the wallpaper is darkened, so text stays readable
