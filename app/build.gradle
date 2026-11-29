@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Each GitHub Actions build gets a higher version number, so a new APK installs over the old one.
+def buildNumber = (System.getenv('GITHUB_RUN_NUMBER') ?: '1').toInteger()
+
+android {
+    namespace 'io.github.mccrashtest.shieldlauncher'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'io.github.mccrashtest.shieldlauncher'
+        minSdk 30
+        targetSdk 34
+        versionCode buildNumber
+        versionName "1.0.${buildNumber}"
+    }
+
+    // A fixed signing key kept in the repo, so every build can update the previous one.
+    // It is only used for this personal sideloaded app.
+    signingConfigs {
+        shared {
+            storeFile file('shared.keystore')
+            storePassword 'shieldlauncher'
+            keyAlias 'shieldlauncher'
+            keyPassword 'shieldlauncher'
+        }
+    }
+
+    buildTypes {
+        debug {
+            signingConfig signingConfigs.shared
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
