@@ -37,8 +37,8 @@ adb shell pm enable com.google.android.tvlauncher
 
 **3D House** and **HA Dashboard** open these pages inside the launcher:
 
-- `http://192.168.178.134:8123/3d-house/0`
-- `http://192.168.178.134:8123/dashboard-huis`
+- `http://192.168.178.134/3d-house/0`
+- `http://192.168.178.134/dashboard-huis`
 
 Log in once with your Home Assistant account; the login is remembered. Press **Back** to close a
 pop-up on the dashboard, or to return to the menu. The addresses can be changed in the launcher's
@@ -50,6 +50,6 @@ In the launcher's Settings:
 
 - pick one or more built-in wallpapers (Midnight, Forest, Dusk, Ember)
 - add your own pictures by web address, separated by commas. Pictures in Home Assistant's
-  `config/www` folder are served at `http://192.168.178.134:8123/local/<file name>`
+  `config/www` folder are served at `http://192.168.178.134/local/<file name>`
 - choose how often the wallpaper changes (off, 5 min, 15 min, 1 hour)
 - choose how much the wallpaper is darkened, so text stays readable

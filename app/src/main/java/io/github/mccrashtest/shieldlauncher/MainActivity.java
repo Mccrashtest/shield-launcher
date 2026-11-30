@@ -46,8 +46,8 @@ public class MainActivity extends Activity {
 
     private static final String[] DASH_KEYS = {"dash_3d", "dash_ha"};
     private static final String[] DASH_DEFAULTS = {
-            "http://192.168.178.134:8123/3d-house/0",
-            "http://192.168.178.134:8123/dashboard-huis",
+            "http://192.168.178.134/3d-house/0",
+            "http://192.168.178.134/dashboard-huis",
     };
 
     private static final String[] ROTATE_LABELS = {"Off", "5 min", "15 min", "1 hour"};
@@ -583,7 +583,7 @@ public class MainActivity extends Activity {
         col.addView(builtRow);
 
         col.addView(label("Your own pictures: web addresses, separated by commas"));
-        EditText urls = field("For example http://192.168.178.134:8123/local/wallpaper.jpg",
+        EditText urls = field("For example http://192.168.178.134/local/wallpaper.jpg",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         urls.setText(prefs.getString("wp_urls", ""));
         col.addView(urls, fieldParams());
