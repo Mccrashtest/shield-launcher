@@ -44,7 +44,7 @@ final class Apps {
      */
     private static final String[][] FAVOURITES = {
             {"Apple TV", "com.apple.atve.androidtv.appletv", "apple tv"},
-            {"HBO Max", "com.wbd.stream|com.hbo.hbonow|com.hbo.max.android.tv", "hbo max|max|hbo"},
+            {"HBO Max", "com.wbd.hbomax|com.wbd.stream|com.hbo.hbonow|com.hbo.max.android.tv", "hbo max|max|hbo"},
             {"YouTube", "com.google.android.youtube.tv|com.google.android.youtube.googletv", "youtube"},
             {"Twitch", "tv.twitch.android.app|tv.twitch.android.viewer", "twitch"},
             {"Ziggo", "com.lgi.ziggotv|nl.ziggo.android.tv|com.lgi.orionandroid", "ziggo go|ziggo"},
