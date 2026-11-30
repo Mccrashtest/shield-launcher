@@ -1,6 +1,7 @@
 package io.github.mccrashtest.shieldlauncher;
 
 import android.content.ContentResolver;
+import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.Drawable;
@@ -22,7 +23,9 @@ import java.util.concurrent.Executors;
 /** Built-in wallpapers, and downloading the user's own pictures. */
 final class Wallpapers {
 
-    static final String[] BUILT_IN = {"Midnight", "Forest", "Dusk", "Ember"};
+    static final String[] BUILT_IN = {"Sunset", "Night", "Midnight", "Forest", "Dusk", "Ember"};
+    /** The first built-ins are photos bundled with the app; the rest are colour gradients. */
+    private static final String[] PHOTOS = {"wp_sunset", "wp_night"};
     private static final int[][] COLOURS = {
             {0xFF1A2C47, 0xFF0B1220, 0xFF05070A},
             {0xFF1B3D31, 0xFF0B1A14, 0xFF050807},
@@ -50,8 +53,16 @@ final class Wallpapers {
         return out;
     }
 
-    static Drawable builtIn(int i) {
-        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, COLOURS[i]);
+    static boolean isPhoto(int i) {
+        return i < PHOTOS.length;
+    }
+
+    static Drawable builtIn(Context c, int i) {
+        if (isPhoto(i)) {
+            int id = c.getResources().getIdentifier(PHOTOS[i], "drawable", c.getPackageName());
+            return c.getDrawable(id);
+        }
+        GradientDrawable g = new GradientDrawable(GradientDrawable.Orientation.TL_BR, COLOURS[i - PHOTOS.length]);
         g.setGradientType(GradientDrawable.LINEAR_GRADIENT);
         return g;
     }

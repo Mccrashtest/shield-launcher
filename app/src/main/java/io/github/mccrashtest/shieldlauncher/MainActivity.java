@@ -43,7 +43,6 @@ public class MainActivity extends Activity {
     private static final String[] SECTIONS =
             {"Home", "3D House", "HA Dashboard", "Movies & shows", "Music", "Settings"};
     private static final int HOME = 0, DASH_3D = 1, DASH_HA = 2, MOVIES = 3, MUSIC = 4, SETTINGS = 5;
-    private static final int PERMISSION_REQUEST = 7;
 
     private static final String[] DASH_KEYS = {"dash_3d", "dash_ha"};
     private static final String[] DASH_DEFAULTS = {
@@ -71,7 +70,6 @@ public class MainActivity extends Activity {
     private int current = HOME;
     private View firstTile;
 
-    private final Wallpapers posters = new Wallpapers();
 
     private final WebView[] dashViews = new WebView[2];
     private final boolean[] dashFailed = new boolean[2];
@@ -96,16 +94,6 @@ public class MainActivity extends Activity {
         apps = new Apps(getPackageManager(), getPackageName());
         setContentView(buildRoot());
         applyWallpaperSettings();
-        if (!WatchNext.permitted(this)) {
-            // Works only if Android lets apps ask for it; otherwise it's granted once via adb.
-            requestPermissions(new String[]{WatchNext.PERMISSION}, PERMISSION_REQUEST);
-        }
-    }
-
-    @Override
-    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
-        super.onRequestPermissionsResult(code, permissions, results);
-        if (code == PERMISSION_REQUEST && current == HOME) showSection(HOME, false);
     }
 
     @Override
@@ -295,142 +283,20 @@ public class MainActivity extends Activity {
 
     // ---------------------------------------------------------------- apps
 
+    /** Home: just the ten favourite apps, centred on the wallpaper. */
     private View buildHome() {
-        LinearLayout col = column();
-
-        // Continue watching: the last two shows from Android TV's Play Next list.
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        Ui.noClip(row);
-        WatchNext.Result watch = WatchNext.load(this, 2);
-        if (watch.shows.isEmpty()) {
-            row.addView(watchMessage(watch.problem), new LinearLayout.LayoutParams(0, MATCH, 1f));
-        } else {
-            for (int i = 0; i < watch.shows.size(); i++) {
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, MATCH, 1f);
-                if (i > 0) lp.leftMargin = dp(14);
-                row.addView(showCard(watch.shows.get(i)), lp);
-            }
-            if (watch.shows.size() == 1) {
-                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, MATCH, 1f);
-                lp.leftMargin = dp(14);
-                row.addView(new View(this), lp);
-            }
-        }
-        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(MATCH, dp(144));
-        rlp.setMargins(dp(7), dp(4), dp(7), dp(10));
-        col.addView(row, rlp);
-
+        FrameLayout page = new FrameLayout(this);
+        Ui.noClip(page);
         GridLayout grid = Ui.grid(this, 5);
         for (Apps.App a : apps.favourites()) {
             View tile = appTile(a);
             grid.addView(tile, Ui.cell(this, dp(70), 7));
             if (firstTile == null) firstTile = tile;
         }
-        col.addView(grid, new LinearLayout.LayoutParams(MATCH, WRAP));
-        return scroll(col);
-    }
-
-    /** One show you're in the middle of: its picture, title and episode. OK opens it in its app. */
-    private View showCard(WatchNext.Show s) {
-        LinearLayout card = new LinearLayout(this);
-        card.setOrientation(LinearLayout.HORIZONTAL);
-        card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setPadding(dp(16), dp(16), dp(18), dp(16));
-        card.setBackground(Ui.rounded(this, Ui.CARD, 15, Ui.LINE));
-        card.setForeground(Ui.focusRing(this, 15));
-        card.setFocusable(true);
-        card.setClickable(true);
-        card.setContentDescription(s.title + " " + s.subtitle);
-        Ui.zoomOnFocus(card, 1.03f);
-
-        ImageView img = new ImageView(this);
-        img.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        img.setBackground(Ui.rounded(this, Ui.BG, 10, Ui.LINE));
-        img.setClipToOutline(true);
-        Apps.App app = appFor(s.pkg);
-        if (app != null) img.setImageDrawable(app.banner != null ? app.banner : app.icon);
-        if (s.image != null) {
-            posters.load(getContentResolver(), s.image, dp(160), dp(112), (bmp, err) -> {
-                if (bmp != null) img.setImageBitmap(bmp);
-            });
-        }
-        card.addView(img, new LinearLayout.LayoutParams(dp(150), dp(100)));
-
-        LinearLayout words = new LinearLayout(this);
-        words.setOrientation(LinearLayout.VERTICAL);
-        TextView kicker = Ui.text(this, "CONTINUE WATCHING", 10, Ui.SUBTLE, true);
-        kicker.setLetterSpacing(0.08f);
-        words.addView(kicker);
-        TextView title = Ui.text(this, s.title, 18, Ui.TEXT, true);
-        title.setMaxLines(2);
-        title.setEllipsize(TextUtils.TruncateAt.END);
-        words.addView(title);
-        if (!s.subtitle.isEmpty()) {
-            TextView sub = Ui.text(this, s.subtitle, 12, Ui.SUBTLE, false);
-            sub.setMaxLines(1);
-            sub.setEllipsize(TextUtils.TruncateAt.END);
-            words.addView(sub);
-        }
-        if (app != null) words.addView(Ui.text(this, app.name, 11, Ui.MUTED, false));
-        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, WRAP, 1f);
-        wlp.leftMargin = dp(16);
-        card.addView(words, wlp);
-
-        card.setOnClickListener(v -> openShow(s, app));
-        return card;
-    }
-
-    private void openShow(WatchNext.Show s, Apps.App app) {
-        if (s.intent != null) {
-            try {
-                startActivity(new Intent(s.intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-                return;
-            } catch (Exception ignored) {
-                // Fall back to opening the app itself.
-            }
-        }
-        if (app != null) launch(app);
-        else toast("Couldn't open " + s.title);
-    }
-
-    private Apps.App appFor(String pkg) {
-        if (pkg == null || pkg.isEmpty()) return null;
-        for (Apps.App a : apps.all()) if (a.pkg.equals(pkg)) return a;
-        return null;
-    }
-
-    /** Shown instead of the shows when the list can't be read or is empty, saying why. */
-    private View watchMessage(String problem) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setPadding(dp(21), dp(14), dp(21), dp(14));
-        box.setBackground(Ui.rounded(this, Ui.CARD, 15, Ui.LINE));
-        TextView kicker = Ui.text(this, "CONTINUE WATCHING", 10, Ui.SUBTLE, true);
-        kicker.setLetterSpacing(0.08f);
-        box.addView(kicker);
-        String head;
-        String body;
-        if ("permission".equals(problem)) {
-            head = "Needs a one-time permission";
-            body = "In Termux, run:  adb -s localhost:5555 shell pm grant " + getPackageName()
-                    + " " + WatchNext.PERMISSION;
-        } else if ("empty".equals(problem)) {
-            head = "Nothing to continue yet";
-            body = "Shows appear here when an app (HBO Max, Netflix, Disney+…) adds them to "
-                    + "Android TV's Play Next list. Not every app does.";
-        } else {
-            head = "Can't show your shows";
-            body = problem == null ? "" : problem;
-        }
-        TextView h = Ui.text(this, head, 18, Ui.TEXT, true);
-        h.setPadding(0, dp(4), 0, dp(4));
-        box.addView(h);
-        TextView b = Ui.text(this, body, 12, Ui.SUBTLE, false);
-        b.setTextIsSelectable(false);
-        box.addView(b);
-        return box;
+        FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(MATCH, WRAP, Gravity.CENTER_VERTICAL);
+        lp.bottomMargin = dp(40);
+        page.addView(grid, lp);
+        return page;
     }
 
     private View appsGrid(List<Apps.App> list, String emptyMessage) {
@@ -568,16 +434,16 @@ public class MainActivity extends Activity {
     // ---------------------------------------------------------------- wallpaper
 
     private void applyWallpaperSettings() {
-        wallPool = Wallpapers.pool(prefs.getString("wp_builtin", "0"), prefs.getString("wp_urls", ""));
+        wallPool = Wallpapers.pool(prefs.getString("wp_builtin", "0,1"), prefs.getString("wp_urls", ""));
         if (wallIndex >= wallPool.size()) wallIndex = 0;
-        tint.setAlpha(TINT_ALPHA[prefs.getInt("wp_tint", 1)]);
+        tint.setAlpha(TINT_ALPHA[prefs.getInt("wp_tint", 0)]);
         showWallpaper();
         scheduleRotate();
     }
 
     private void scheduleRotate() {
         handler.removeCallbacks(rotateWall);
-        int minutes = ROTATE_MINUTES[prefs.getInt("wp_rotate", 0)];
+        int minutes = ROTATE_MINUTES[prefs.getInt("wp_rotate", 2)];
         if (minutes > 0 && wallPool.size() > 1) handler.postDelayed(rotateWall, minutes * 60_000L);
     }
 
@@ -589,7 +455,15 @@ public class MainActivity extends Activity {
         String entry = wallPool.get(wallIndex);
         if (entry.startsWith("builtin:")) {
             int i = Integer.parseInt(entry.substring(8));
-            fadeWall(() -> { wall.setImageDrawable(null); wall.setBackground(Wallpapers.builtIn(i)); });
+            fadeWall(() -> {
+                if (Wallpapers.isPhoto(i)) {
+                    wall.setBackgroundColor(Ui.BG);
+                    wall.setImageDrawable(Wallpapers.builtIn(this, i));
+                } else {
+                    wall.setImageDrawable(null);
+                    wall.setBackground(Wallpapers.builtIn(this, i));
+                }
+            });
             return;
         }
         int w = getResources().getDisplayMetrics().widthPixels;
@@ -599,7 +473,7 @@ public class MainActivity extends Activity {
                 fadeWall(() -> { wall.setBackgroundColor(Ui.BG); wall.setImageBitmap(bitmap); });
             } else if (wallPool.size() == 1) {
                 // The only picture can't be loaded: fall back to a built-in wallpaper.
-                fadeWall(() -> { wall.setImageDrawable(null); wall.setBackground(Wallpapers.builtIn(0)); });
+                fadeWall(() -> { wall.setBackgroundColor(Ui.BG); wall.setImageDrawable(Wallpapers.builtIn(this, 0)); });
             }
         });
     }
@@ -649,7 +523,7 @@ public class MainActivity extends Activity {
         col.addView(label("Built-in wallpapers (choose one or more)"));
         LinearLayout builtRow = chipRow();
         List<String> chosen = new ArrayList<>();
-        for (String s : prefs.getString("wp_builtin", "0").split(",")) if (!s.trim().isEmpty()) chosen.add(s.trim());
+        for (String s : prefs.getString("wp_builtin", "0,1").split(",")) if (!s.trim().isEmpty()) chosen.add(s.trim());
         for (int i = 0; i < Wallpapers.BUILT_IN.length; i++) {
             final String key = String.valueOf(i);
             TextView chip = pill(Wallpapers.BUILT_IN[i]);
@@ -662,7 +536,10 @@ public class MainActivity extends Activity {
             });
             builtRow.addView(chip, pillParams(10));
         }
-        col.addView(builtRow);
+        android.widget.HorizontalScrollView builtScroll = new android.widget.HorizontalScrollView(this);
+        builtScroll.setHorizontalScrollBarEnabled(false);
+        builtScroll.addView(builtRow);
+        col.addView(builtScroll);
 
         col.addView(label("Your own pictures: web addresses, separated by commas"));
         EditText urls = field("For example http://192.168.178.134/local/wallpaper.jpg",
@@ -687,9 +564,9 @@ public class MainActivity extends Activity {
         col.addView(wpStatus);
 
         col.addView(label("Change wallpaper every"));
-        col.addView(singleChoice(ROTATE_LABELS, "wp_rotate", 0));
+        col.addView(singleChoice(ROTATE_LABELS, "wp_rotate", 2));
         col.addView(label("Darken the wallpaper"));
-        col.addView(singleChoice(TINT_LABELS, "wp_tint", 1));
+        col.addView(singleChoice(TINT_LABELS, "wp_tint", 0));
 
         // System
         col.addView(sectionTitle("Shield", 24));

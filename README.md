@@ -3,7 +3,6 @@
 A custom home screen for the NVIDIA Shield TV (Android TV 11), with:
 
 - a sidebar: Home, 3D House, HA Dashboard, Movies & shows, Music, Settings
-- "Continue watching": the last two shows from Android TV's Play Next list, opening straight into the show
 - the date and time in the top right
 - your favourite apps as their own TV banners, in a fixed order:
   Apple TV, HBO Max, YouTube, Twitch, Ziggo, Spotify, Prime Video, Disney+, Netflix, VLC
@@ -35,18 +34,6 @@ Press Home and the Shield Launcher opens. To go back to the stock home screen:
 adb shell pm enable com.google.android.tvlauncher
 ```
 
-## Continue watching
-
-The two cards at the top of Home show the last two shows from Android TV's **Play Next** list, which
-streaming apps fill in themselves (not every app does). Reading that list needs a one-time permission;
-in Termux run:
-
-```
-adb -s localhost:5555 shell pm grant io.github.mccrashtest.shieldlauncher com.android.providers.tv.permission.READ_EPG_DATA
-```
-
-If the cards say why they can't show anything, that message is the result of the experiment.
-
 ## Home Assistant dashboards
 
 **3D House** and **HA Dashboard** open these pages inside the launcher:
@@ -62,7 +49,8 @@ Settings.
 
 In the launcher's Settings:
 
-- pick one or more built-in wallpapers (Midnight, Forest, Dusk, Ember)
+- pick one or more built-in wallpapers: the Sunset and Night photos (both on by default, changing every
+  15 minutes) and the Midnight, Forest, Dusk and Ember colour gradients
 - add your own pictures by web address, separated by commas. Pictures in Home Assistant's
   `config/www` folder are served at `http://192.168.178.134/local/<file name>`
 - choose how often the wallpaper changes (off, 5 min, 15 min, 1 hour)
