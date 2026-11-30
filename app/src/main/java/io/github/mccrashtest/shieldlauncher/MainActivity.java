@@ -41,8 +41,9 @@ import java.util.List;
 public class MainActivity extends Activity {
 
     private static final String[] SECTIONS =
-            {"Home", "3D House", "HA Dashboard", "Movies & shows", "Music", "Games", "Settings"};
-    private static final int HOME = 0, DASH_3D = 1, DASH_HA = 2, MOVIES = 3, MUSIC = 4, GAMES = 5, SETTINGS = 6;
+            {"Home", "3D House", "HA Dashboard", "Movies & shows", "Music", "Settings"};
+    private static final int HOME = 0, DASH_3D = 1, DASH_HA = 2, MOVIES = 3, MUSIC = 4, SETTINGS = 5;
+    private static final int PERMISSION_REQUEST = 7;
 
     private static final String[] DASH_KEYS = {"dash_3d", "dash_ha"};
     private static final String[] DASH_DEFAULTS = {
@@ -70,10 +71,7 @@ public class MainActivity extends Activity {
     private int current = HOME;
     private View firstTile;
 
-    private ImageView heroBanner;
-    private TextView heroName;
-    private TextView heroHint;
-    private Apps.App heroApp;
+    private final Wallpapers posters = new Wallpapers();
 
     private final WebView[] dashViews = new WebView[2];
     private final boolean[] dashFailed = new boolean[2];
@@ -98,6 +96,16 @@ public class MainActivity extends Activity {
         apps = new Apps(getPackageManager(), getPackageName());
         setContentView(buildRoot());
         applyWallpaperSettings();
+        if (!WatchNext.permitted(this)) {
+            // Works only if Android lets apps ask for it; otherwise it's granted once via adb.
+            requestPermissions(new String[]{WatchNext.PERMISSION}, PERMISSION_REQUEST);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(code, permissions, results);
+        if (code == PERMISSION_REQUEST && current == HOME) showSection(HOME, false);
     }
 
     @Override
@@ -165,7 +173,7 @@ public class MainActivity extends Activity {
         side.setOrientation(LinearLayout.VERTICAL);
         side.setBackgroundColor(Ui.PANEL);
         side.setPadding(dp(15), dp(30), dp(15), dp(30));
-        TextView title = Ui.text(this, "Living room", 17, Ui.TEXT, true);
+        TextView title = Ui.text(this, "Martin & David's House", 17, Ui.TEXT, true);
         title.setPadding(dp(12), 0, dp(12), dp(21));
         side.addView(title);
         nav = new TextView[SECTIONS.length];
@@ -205,8 +213,8 @@ public class MainActivity extends Activity {
         headingHint.setPadding(dp(18), 0, 0, 0);
         header.addView(headingHint, new LinearLayout.LayoutParams(0, WRAP, 1f));
         TextClock clock = new TextClock(this);
-        clock.setFormat24Hour("HH:mm");
-        clock.setFormat12Hour("HH:mm");
+        clock.setFormat24Hour("EEEE dd/MM/yyyy  HH:mm");
+        clock.setFormat12Hour("EEEE dd/MM/yyyy  HH:mm");
         clock.setTextColor(Ui.TEXT);
         clock.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 20);
         clock.setTypeface(Ui.MEDIUM);
@@ -253,7 +261,6 @@ public class MainActivity extends Activity {
             case DASH_HA: v = dashboard(1); break;
             case MOVIES: v = appsGrid(apps.section(ApplicationInfo.CATEGORY_VIDEO, false), ""); break;
             case MUSIC: v = appsGrid(apps.section(ApplicationInfo.CATEGORY_AUDIO, true), ""); break;
-            case GAMES: v = appsGrid(apps.byCategory(ApplicationInfo.CATEGORY_GAME), "No games installed yet."); break;
             case SETTINGS: v = buildSettings(); break;
             default: v = buildHome(); break;
         }
@@ -291,63 +298,139 @@ public class MainActivity extends Activity {
     private View buildHome() {
         LinearLayout col = column();
 
-        LinearLayout hero = new LinearLayout(this);
-        hero.setOrientation(LinearLayout.HORIZONTAL);
-        hero.setGravity(Gravity.CENTER_VERTICAL);
-        hero.setPadding(dp(21), dp(18), dp(24), dp(18));
-        hero.setBackground(Ui.rounded(this, Ui.CARD, 15, Ui.LINE));
-        hero.setForeground(Ui.focusRing(this, 15));
-        hero.setFocusable(true);
-        hero.setClickable(true);
-        hero.setOnClickListener(v -> launch(heroApp));
-        Ui.zoomOnFocus(hero, 1.02f);
-
-        heroBanner = new ImageView(this);
-        heroBanner.setScaleType(ImageView.ScaleType.CENTER_CROP);
-        heroBanner.setBackground(Ui.rounded(this, Ui.BG, 10, Ui.LINE));
-        heroBanner.setClipToOutline(true);
-        hero.addView(heroBanner, new LinearLayout.LayoutParams(dp(192), dp(108)));
-
-        LinearLayout words = new LinearLayout(this);
-        words.setOrientation(LinearLayout.VERTICAL);
-        TextView kicker = Ui.text(this, "SELECTED", 11, Ui.SUBTLE, true);
-        kicker.setLetterSpacing(0.08f);
-        words.addView(kicker);
-        heroName = Ui.text(this, "", 30, Ui.TEXT, true);
-        heroName.setSingleLine(true);
-        heroName.setEllipsize(TextUtils.TruncateAt.END);
-        words.addView(heroName);
-        heroHint = Ui.text(this, "", 12, Ui.SUBTLE, false);
-        words.addView(heroHint);
-        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, WRAP, 1f);
-        wlp.leftMargin = dp(24);
-        hero.addView(words, wlp);
-
-        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(MATCH, dp(144));
-        hlp.setMargins(dp(7), dp(4), dp(7), dp(10));
-        col.addView(hero, hlp);
+        // Continue watching: the last two shows from Android TV's Play Next list.
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        Ui.noClip(row);
+        WatchNext.Result watch = WatchNext.load(this, 2);
+        if (watch.shows.isEmpty()) {
+            row.addView(watchMessage(watch.problem), new LinearLayout.LayoutParams(0, MATCH, 1f));
+        } else {
+            for (int i = 0; i < watch.shows.size(); i++) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, MATCH, 1f);
+                if (i > 0) lp.leftMargin = dp(14);
+                row.addView(showCard(watch.shows.get(i)), lp);
+            }
+            if (watch.shows.size() == 1) {
+                LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, MATCH, 1f);
+                lp.leftMargin = dp(14);
+                row.addView(new View(this), lp);
+            }
+        }
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(MATCH, dp(144));
+        rlp.setMargins(dp(7), dp(4), dp(7), dp(10));
+        col.addView(row, rlp);
 
         GridLayout grid = Ui.grid(this, 5);
-        Apps.App firstInstalled = null;
         for (Apps.App a : apps.favourites()) {
-            View tile = appTile(a, true);
+            View tile = appTile(a);
             grid.addView(tile, Ui.cell(this, dp(70), 7));
             if (firstTile == null) firstTile = tile;
-            if (firstInstalled == null && a.installed()) firstInstalled = a;
         }
         col.addView(grid, new LinearLayout.LayoutParams(MATCH, WRAP));
-        List<Apps.App> favs = apps.favourites();
-        setHero(firstInstalled != null ? firstInstalled : (favs.isEmpty() ? null : favs.get(0)));
         return scroll(col);
     }
 
-    private void setHero(Apps.App a) {
-        heroApp = a;
-        if (a == null || heroBanner == null) return;
-        heroBanner.setImageDrawable(a.banner != null ? a.banner : a.icon);
-        heroBanner.setScaleType(a.banner != null ? ImageView.ScaleType.CENTER_CROP : ImageView.ScaleType.CENTER_INSIDE);
-        heroName.setText(a.name);
-        heroHint.setText(a.installed() ? "Press OK to open" : "Not installed. Press OK to get it from the Play Store");
+    /** One show you're in the middle of: its picture, title and episode. OK opens it in its app. */
+    private View showCard(WatchNext.Show s) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setPadding(dp(16), dp(16), dp(18), dp(16));
+        card.setBackground(Ui.rounded(this, Ui.CARD, 15, Ui.LINE));
+        card.setForeground(Ui.focusRing(this, 15));
+        card.setFocusable(true);
+        card.setClickable(true);
+        card.setContentDescription(s.title + " " + s.subtitle);
+        Ui.zoomOnFocus(card, 1.03f);
+
+        ImageView img = new ImageView(this);
+        img.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        img.setBackground(Ui.rounded(this, Ui.BG, 10, Ui.LINE));
+        img.setClipToOutline(true);
+        Apps.App app = appFor(s.pkg);
+        if (app != null) img.setImageDrawable(app.banner != null ? app.banner : app.icon);
+        if (s.image != null) {
+            posters.load(getContentResolver(), s.image, dp(160), dp(112), (bmp, err) -> {
+                if (bmp != null) img.setImageBitmap(bmp);
+            });
+        }
+        card.addView(img, new LinearLayout.LayoutParams(dp(150), dp(100)));
+
+        LinearLayout words = new LinearLayout(this);
+        words.setOrientation(LinearLayout.VERTICAL);
+        TextView kicker = Ui.text(this, "CONTINUE WATCHING", 10, Ui.SUBTLE, true);
+        kicker.setLetterSpacing(0.08f);
+        words.addView(kicker);
+        TextView title = Ui.text(this, s.title, 18, Ui.TEXT, true);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        words.addView(title);
+        if (!s.subtitle.isEmpty()) {
+            TextView sub = Ui.text(this, s.subtitle, 12, Ui.SUBTLE, false);
+            sub.setMaxLines(1);
+            sub.setEllipsize(TextUtils.TruncateAt.END);
+            words.addView(sub);
+        }
+        if (app != null) words.addView(Ui.text(this, app.name, 11, Ui.MUTED, false));
+        LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(0, WRAP, 1f);
+        wlp.leftMargin = dp(16);
+        card.addView(words, wlp);
+
+        card.setOnClickListener(v -> openShow(s, app));
+        return card;
+    }
+
+    private void openShow(WatchNext.Show s, Apps.App app) {
+        if (s.intent != null) {
+            try {
+                startActivity(new Intent(s.intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return;
+            } catch (Exception ignored) {
+                // Fall back to opening the app itself.
+            }
+        }
+        if (app != null) launch(app);
+        else toast("Couldn't open " + s.title);
+    }
+
+    private Apps.App appFor(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return null;
+        for (Apps.App a : apps.all()) if (a.pkg.equals(pkg)) return a;
+        return null;
+    }
+
+    /** Shown instead of the shows when the list can't be read or is empty, saying why. */
+    private View watchMessage(String problem) {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        box.setPadding(dp(21), dp(14), dp(21), dp(14));
+        box.setBackground(Ui.rounded(this, Ui.CARD, 15, Ui.LINE));
+        TextView kicker = Ui.text(this, "CONTINUE WATCHING", 10, Ui.SUBTLE, true);
+        kicker.setLetterSpacing(0.08f);
+        box.addView(kicker);
+        String head;
+        String body;
+        if ("permission".equals(problem)) {
+            head = "Needs a one-time permission";
+            body = "In Termux, run:  adb -s localhost:5555 shell pm grant " + getPackageName()
+                    + " " + WatchNext.PERMISSION;
+        } else if ("empty".equals(problem)) {
+            head = "Nothing to continue yet";
+            body = "Shows appear here when an app (HBO Max, Netflix, Disney+…) adds them to "
+                    + "Android TV's Play Next list. Not every app does.";
+        } else {
+            head = "Can't show your shows";
+            body = problem == null ? "" : problem;
+        }
+        TextView h = Ui.text(this, head, 18, Ui.TEXT, true);
+        h.setPadding(0, dp(4), 0, dp(4));
+        box.addView(h);
+        TextView b = Ui.text(this, body, 12, Ui.SUBTLE, false);
+        b.setTextIsSelectable(false);
+        box.addView(b);
+        return box;
     }
 
     private View appsGrid(List<Apps.App> list, String emptyMessage) {
@@ -358,7 +441,7 @@ public class MainActivity extends Activity {
         }
         GridLayout grid = Ui.grid(this, 5);
         for (Apps.App a : list) {
-            View tile = appTile(a, false);
+            View tile = appTile(a);
             grid.addView(tile, Ui.cell(this, dp(70), 7));
             if (firstTile == null) firstTile = tile;
         }
@@ -367,7 +450,7 @@ public class MainActivity extends Activity {
     }
 
     /** One app button: the app's own TV banner (its full logo), or its icon and name if it has none. */
-    private View appTile(Apps.App a, boolean updatesHero) {
+    private View appTile(Apps.App a) {
         FrameLayout tile = new FrameLayout(this);
         tile.setBackground(Ui.rounded(this, Ui.CARD, 10, a.banner != null ? 0 : Ui.LINE));
         tile.setClipToOutline(true);
@@ -403,7 +486,6 @@ public class MainActivity extends Activity {
         tile.setOnFocusChangeListener((v, has) -> {
             v.animate().scaleX(has ? 1.08f : 1f).scaleY(has ? 1.08f : 1f)
                     .translationZ(has ? 8f : 0f).setDuration(140).start();
-            if (has && updatesHero) setHero(a);
         });
         tile.setOnClickListener(v -> launch(a));
         return tile;
@@ -623,7 +705,7 @@ public class MainActivity extends Activity {
 
         col.addView(sectionTitle("All apps", 24));
         GridLayout grid = Ui.grid(this, 5);
-        for (Apps.App a : apps.all()) grid.addView(appTile(a, false), Ui.cell(this, dp(70), 7));
+        for (Apps.App a : apps.all()) grid.addView(appTile(a), Ui.cell(this, dp(70), 7));
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(MATCH, WRAP);
         col.addView(grid, glp);
         return scroll(col);

@@ -1,9 +1,11 @@
 package io.github.mccrashtest.shieldlauncher;
 
+import android.content.ContentResolver;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.LruCache;
@@ -63,11 +65,24 @@ final class Wallpapers {
     private final LruCache<String, Bitmap> cache = new LruCache<>(3);
 
     void load(String url, int maxW, int maxH, Loaded cb) {
+        load(null, url, maxW, maxH, cb);
+    }
+
+    /** Loads a picture from a web address, or from a content:// or file address via {@code cr}. */
+    void load(ContentResolver cr, String url, int maxW, int maxH, Loaded cb) {
         Bitmap cached = cache.get(url);
         if (cached != null) { cb.done(cached, null); return; }
         worker.execute(() -> {
             try {
-                byte[] data = download(url);
+                byte[] data;
+                if (url.startsWith("http://") || url.startsWith("https://") || cr == null) {
+                    data = download(url);
+                } else {
+                    try (InputStream in = cr.openInputStream(Uri.parse(url))) {
+                        if (in == null) throw new Exception("no picture at " + url);
+                        data = readAll(in);
+                    }
+                }
                 BitmapFactory.Options o = new BitmapFactory.Options();
                 o.inJustDecodeBounds = true;
                 BitmapFactory.decodeByteArray(data, 0, data.length, o);
@@ -87,6 +102,17 @@ final class Wallpapers {
         });
     }
 
+    private static byte[] readAll(InputStream in) throws Exception {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        byte[] buf = new byte[16384];
+        int n;
+        while ((n = in.read(buf)) > 0) {
+            out.write(buf, 0, n);
+            if (out.size() > 25 * 1024 * 1024) throw new Exception("picture is larger than 25 MB");
+        }
+        return out.toByteArray();
+    }
+
     private static byte[] download(String url) throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
         try {
@@ -95,14 +121,7 @@ final class Wallpapers {
             int code = c.getResponseCode();
             if (code >= 400) throw new Exception("the server answered " + code);
             try (InputStream in = c.getInputStream()) {
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                byte[] buf = new byte[16384];
-                int n;
-                while ((n = in.read(buf)) > 0) {
-                    out.write(buf, 0, n);
-                    if (out.size() > 25 * 1024 * 1024) throw new Exception("picture is larger than 25 MB");
-                }
-                return out.toByteArray();
+                return readAll(in);
             }
         } finally {
             c.disconnect();
