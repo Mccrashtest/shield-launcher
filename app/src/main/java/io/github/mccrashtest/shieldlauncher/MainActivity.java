@@ -243,7 +243,7 @@ public class MainActivity extends Activity {
     private void showSection(int section, boolean focusInside) {
         current = section;
         heading.setText(SECTIONS[section]);
-        headingHint.setVisibility(dashIndex(section) >= 0 ? View.VISIBLE : View.GONE);
+        headingHint.setVisibility(dashIndex(section) >= 0 ? View.VISIBLE : View.INVISIBLE);
         styleNav();
         content.removeAllViews();
         firstTile = null;
@@ -273,7 +273,7 @@ public class MainActivity extends Activity {
         ScrollView sv = new ScrollView(this);
         sv.setFillViewport(true);
         sv.setVerticalScrollBarEnabled(false);
-        Ui.noClip(sv);
+        sv.setClipChildren(true); // keep scrolled content from drawing over the header
         sv.addView(child, new FrameLayout.LayoutParams(MATCH, WRAP));
         return sv;
     }
@@ -625,8 +625,6 @@ public class MainActivity extends Activity {
         GridLayout grid = Ui.grid(this, 5);
         for (Apps.App a : apps.all()) grid.addView(appTile(a, false), Ui.cell(this, dp(70), 7));
         LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(MATCH, WRAP);
-        glp.leftMargin = -dp(7);
-        glp.rightMargin = -dp(7);
         col.addView(grid, glp);
         return scroll(col);
     }
