@@ -452,7 +452,9 @@ public class MainActivity extends Activity {
                     dashFailed[d] = true;
                     String html = "<html><body style=\"background:#0B0D10;color:#EEF1F4;font-family:sans-serif;"
                             + "padding:40px\"><h2>Can't reach Home Assistant</h2><p>" + TextUtils.htmlEncode(dashUrl(d))
-                            + "</p><p style=\"color:#C3CBD5\">Check that Home Assistant is running, or change the "
+                            + "</p><p>Error: " + TextUtils.htmlEncode(String.valueOf(err.getDescription()))
+                            + " (" + err.getErrorCode() + ")</p>"
+                            + "<p style=\"color:#C3CBD5\">Check that Home Assistant is running, or change the "
                             + "address in Settings. Open this section again to retry.</p></body></html>";
                     view.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null);
                 }
